@@ -371,7 +371,15 @@ function areaCachePath(kind, area, radiusKm) {
   return `${kind}/v${CACHE_VERSION}/${encodeURIComponent(fold(area))}/belo-horizonte/r${nearestRadius(radiusKm)}`;
 }
 
-async function readCacheJson(cache, path) {
+async function readCacheJson(cache, path, env = {}) {
+  if (env.JOBS_KV) {
+    try {
+      const value = await env.JOBS_KV.get(path, "json");
+      if (value) return value;
+    } catch {
+      // Fall through to Cache API.
+    }
+  }
   if (!cache) return null;
   try {
     const response = await cache.match(cacheRequest(path));
@@ -381,7 +389,16 @@ async function readCacheJson(cache, path) {
   }
 }
 
-async function writeCacheJson(cache, ctx, path, body, ttlSeconds) {
+async function writeCacheJson(cache, ctx, path, body, ttlSeconds, env = {}) {
+  if (env.JOBS_KV) {
+    try {
+      const put = env.JOBS_KV.put(path, JSON.stringify(body), { expirationTtl: ttlSeconds });
+      if (ctx?.waitUntil) ctx.waitUntil(put);
+      else await put;
+    } catch {
+      // Fall through to Cache API.
+    }
+  }
   if (!cache) return;
   const response = json(body, 200, ttlSeconds);
   try {
@@ -397,8 +414,8 @@ function todayUtc() {
   return new Date().toISOString().slice(0, 10);
 }
 
-async function readSourceState(cache) {
-  const state = await readCacheJson(cache, `state/v${CACHE_VERSION}/jooble`);
+async function readSourceState(cache, env = {}) {
+  const state = await readCacheJson(cache, `state/v${CACHE_VERSION}/jooble`, env);
   if (!state || state.day !== todayUtc()) {
     return { day: todayUtc(), used: 0, pausedUntil: 0, lastError: null };
   }
@@ -410,8 +427,8 @@ async function readSourceState(cache) {
   };
 }
 
-async function writeSourceState(cache, ctx, state) {
-  await writeCacheJson(cache, ctx, `state/v${CACHE_VERSION}/jooble`, state, 36 * 60 * 60);
+async function writeSourceState(cache, ctx, state, env = {}) {
+  await writeCacheJson(cache, ctx, `state/v${CACHE_VERSION}/jooble`, state, 36 * 60 * 60, env);
 }
 
 function qualityMetrics(jobs) {
@@ -436,7 +453,7 @@ export default {
     }
 
     if (url.pathname === "/sources/status") {
-      const state = await readSourceState(cache);
+      const state = await readSourceState(cache, env);
       return json({
         sources: [{
           name: "Jooble",
@@ -445,6 +462,7 @@ export default {
           pausedUntil: state.pausedUntil > Date.now() ? new Date(state.pausedUntil).toISOString() : null,
           dailyBudgetUsed: state.used,
           dailyBudget: Number(env.JOOBLE_DAILY_BUDGET || 80),
+          durableCache: Boolean(env.JOBS_KV),
         }],
         cacheTtlSeconds: Number(env.CACHE_TTL_SECONDS || 21600),
         staleTtlSeconds: STALE_TTL_SECONDS,
@@ -458,8 +476,8 @@ export default {
       let salary = 0;
       let neighborhood = 0;
       for (const area of AREAS) {
-        const entry = await readCacheJson(cache, areaCachePath("fresh", area, radiusKm))
-          || await readCacheJson(cache, areaCachePath("stale", area, radiusKm));
+        const entry = await readCacheJson(cache, areaCachePath("fresh", area, radiusKm), env)
+          || await readCacheJson(cache, areaCachePath("stale", area, radiusKm), env);
         if (!entry?.jobs) continue;
         areas.push({ area, generatedAt: entry.generatedAt, quality: entry.quality });
         total += entry.jobs.length;
@@ -495,7 +513,7 @@ export default {
     const cacheTtl = Math.max(300, Number(env.CACHE_TTL_SECONDS || 21600));
     const dailyBudget = Math.max(1, Number(env.JOOBLE_DAILY_BUDGET || 80));
     const pauseSeconds = Math.max(60, Number(env.JOOBLE_PAUSE_SECONDS || 3600));
-    const state = await readSourceState(cache);
+    const state = await readSourceState(cache, env);
     const warnings = [];
     const allJobs = [];
     const areaMeta = [];
@@ -503,7 +521,7 @@ export default {
     let oldestGeneratedAt = null;
 
     for (const area of searchAreas) {
-      const fresh = await readCacheJson(cache, areaCachePath("fresh", area, radiusKm));
+      const fresh = await readCacheJson(cache, areaCachePath("fresh", area, radiusKm), env);
       if (fresh?.jobs) {
         allJobs.push(...fresh.jobs);
         areaMeta.push({ area, generatedAt: fresh.generatedAt, stale: false, quality: fresh.quality });
@@ -512,7 +530,7 @@ export default {
         continue;
       }
 
-      const staleEntry = await readCacheJson(cache, areaCachePath("stale", area, radiusKm));
+      const staleEntry = await readCacheJson(cache, areaCachePath("stale", area, radiusKm), env);
       const paused = state.pausedUntil > Date.now();
       const budgetExceeded = state.used >= dailyBudget;
 
@@ -539,9 +557,9 @@ export default {
           generatedAt: new Date().toISOString(),
           quality: qualityMetrics(jobs),
         };
-        await writeCacheJson(cache, ctx, areaCachePath("fresh", area, radiusKm), entry, cacheTtl);
+        await writeCacheJson(cache, ctx, areaCachePath("fresh", area, radiusKm), entry, cacheTtl, env);
         if (jobs.length) {
-          await writeCacheJson(cache, ctx, areaCachePath("stale", area, radiusKm), entry, STALE_TTL_SECONDS);
+          await writeCacheJson(cache, ctx, areaCachePath("stale", area, radiusKm), entry, STALE_TTL_SECONDS, env);
         }
         allJobs.push(...jobs);
         areaMeta.push({ area, generatedAt: entry.generatedAt, stale: false, quality: entry.quality });
@@ -563,7 +581,7 @@ export default {
       }
     }
 
-    await writeSourceState(cache, ctx, state);
+    await writeSourceState(cache, ctx, state, env);
     const jobs = dedupeJobs(allJobs);
     const body = {
       jobs,
