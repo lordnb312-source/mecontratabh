@@ -5,6 +5,8 @@
   "workers_dev": true,
   "vars": {
     "CACHE_TTL_SECONDS": "21600",
-    "MAX_PAGES_PER_AREA": "1"
+    "MAX_PAGES_PER_AREA": "1",
+    "JOOBLE_DAILY_BUDGET": "80",
+    "JOOBLE_PAUSE_SECONDS": "3600"
   }
 }

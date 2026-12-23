@@ -231,36 +231,7 @@ function json(body, status = 200, cacheTtl = 0) {
   return new Response(JSON.stringify(body), { status, headers });
 }
 
-async function fetchJobs(env, areas, radiusKm) {
-  const searchAreas = areas.length ? areas : ["Administrativo"];
-  const maxPages = Math.max(1, Math.min(2, Number(env.MAX_PAGES_PER_AREA || 1)));
-  const jobs = [];
-
-  for (const area of searchAreas) {
-    for (let page = 1; page <= maxPages; page += 1) {
-      const response = await fetch(`https://br.jooble.org/api/${env.JOOBLE_API_KEY}`, {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({
-          keywords: AREA_KEYWORDS[area] || area,
-          location: "Belo Horizonte, Minas Gerais",
-          radius: String(nearestRadius(radiusKm)),
-          page,
-          ResultOnPage: 20,
-          companysearch: false,
-        }),
-      });
-      if (!response.ok) throw new Error(`Jooble respondeu HTTP ${response.status}`);
-      const payload = await response.json();
-      const rawJobs = Array.isArray(payload.jobs) ? payload.jobs : [];
-      for (const item of rawJobs) {
-        const job = normalizeJoobleJob(item, area);
-        if (job) jobs.push(job);
-      }
-      if (!rawJobs.length) break;
-    }
-  }
-
+function dedupeJobs(jobs) {
   const seen = new Set();
   return jobs
     .filter((job) => {
@@ -295,18 +266,126 @@ async function fetchJobs(env, areas, radiusKm) {
     .slice(0, 300);
 }
 
+async function fetchAreaJobs(env, area, radiusKm) {
+  const maxPages = Math.max(1, Math.min(2, Number(env.MAX_PAGES_PER_AREA || 1)));
+  const jobs = [];
+  for (let page = 1; page <= maxPages; page += 1) {
+    const response = await fetch(`https://br.jooble.org/api/${env.JOOBLE_API_KEY}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        keywords: AREA_KEYWORDS[area] || area,
+        location: "Belo Horizonte, Minas Gerais",
+        radius: String(nearestRadius(radiusKm)),
+        page,
+        ResultOnPage: 20,
+        companysearch: false,
+      }),
+    });
+    if (!response.ok) {
+      const error = new Error(`Jooble respondeu HTTP ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+    const payload = await response.json();
+    const rawJobs = Array.isArray(payload.jobs) ? payload.jobs : [];
+    for (const item of rawJobs) {
+      const job = normalizeJoobleJob(item, area);
+      if (job) jobs.push(job);
+    }
+    if (!rawJobs.length) break;
+  }
+  return dedupeJobs(jobs);
+}
+
+const CACHE_VERSION = "6";
+const STALE_TTL_SECONDS = 48 * 60 * 60;
+
+function cacheRequest(path) {
+  return new Request(`https://cache.beagatrampo.local/${path}`, { method: "GET" });
+}
+
+function areaCachePath(kind, area, radiusKm) {
+  return `${kind}/v${CACHE_VERSION}/${encodeURIComponent(fold(area))}/belo-horizonte/r${nearestRadius(radiusKm)}`;
+}
+
+async function readCacheJson(cache, path) {
+  if (!cache) return null;
+  try {
+    const response = await cache.match(cacheRequest(path));
+    return response ? await response.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeCacheJson(cache, ctx, path, body, ttlSeconds) {
+  if (!cache) return;
+  const response = json(body, 200, ttlSeconds);
+  try {
+    const put = cache.put(cacheRequest(path), response);
+    if (ctx?.waitUntil) ctx.waitUntil(put);
+    else await put;
+  } catch {
+    // Cache é otimização; falha de cache não deve derrubar a resposta.
+  }
+}
+
+function todayUtc() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function readSourceState(cache) {
+  const state = await readCacheJson(cache, `state/v${CACHE_VERSION}/jooble`);
+  if (!state || state.day !== todayUtc()) {
+    return { day: todayUtc(), used: 0, pausedUntil: 0, lastError: null };
+  }
+  return {
+    day: state.day,
+    used: Number(state.used || 0),
+    pausedUntil: Number(state.pausedUntil || 0),
+    lastError: state.lastError || null,
+  };
+}
+
+async function writeSourceState(cache, ctx, state) {
+  await writeCacheJson(cache, ctx, `state/v${CACHE_VERSION}/jooble`, state, 36 * 60 * 60);
+}
+
+function qualityMetrics(jobs) {
+  const total = jobs.length;
+  const pct = (count) => total ? Math.round((count / total) * 100) : 0;
+  return {
+    total,
+    salaryPct: pct(jobs.filter((job) => job.salaryMin || job.salaryMax).length),
+    neighborhoodPct: pct(jobs.filter((job) => job.neighborhood).length),
+    unknownCompanyPct: pct(jobs.filter((job) => job.company === "Empresa não informada").length),
+    cities: [...new Set(jobs.map((job) => job.city))],
+  };
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    const cache = globalThis.caches?.default;
 
     if (url.pathname === "/health") {
       return json({ ok: true, service: "mecontrata-bh-api", runtime: "cloudflare-workers" });
     }
 
     if (url.pathname === "/sources/status") {
+      const state = await readSourceState(cache);
       return json({
-        sources: [{ name: "Jooble", configured: Boolean(env.JOOBLE_API_KEY), lastError: null }],
+        sources: [{
+          name: "Jooble",
+          configured: Boolean(env.JOOBLE_API_KEY),
+          lastError: state.lastError,
+          pausedUntil: state.pausedUntil > Date.now() ? new Date(state.pausedUntil).toISOString() : null,
+          dailyBudgetUsed: state.used,
+          dailyBudget: Number(env.JOOBLE_DAILY_BUDGET || 80),
+        }],
         cacheTtlSeconds: Number(env.CACHE_TTL_SECONDS || 21600),
+        staleTtlSeconds: STALE_TTL_SECONDS,
       });
     }
 
@@ -326,37 +405,104 @@ export default {
     }
 
     const areas = canonicalAreas(url.searchParams.get("areas"));
+    const searchAreas = areas.length ? areas : ["Administrativo"];
     const radiusKm = Math.max(1, Math.min(100, Number(url.searchParams.get("radiusKm") || 20)));
     const cacheTtl = Math.max(300, Number(env.CACHE_TTL_SECONDS || 21600));
-    const cacheUrl = new URL(url);
-    cacheUrl.search = new URLSearchParams({
-      qualityVersion: "5",
-      areas: [...areas].sort().join(","),
-      city: url.searchParams.get("city") || "Belo Horizonte",
-      radiusKm: String(radiusKm),
-    }).toString();
-    const cacheKey = new Request(cacheUrl.toString(), { method: "GET" });
-    const cache = globalThis.caches?.default;
+    const dailyBudget = Math.max(1, Number(env.JOOBLE_DAILY_BUDGET || 80));
+    const pauseSeconds = Math.max(60, Number(env.JOOBLE_PAUSE_SECONDS || 3600));
+    const state = await readSourceState(cache);
+    const warnings = [];
+    const allJobs = [];
+    const areaMeta = [];
+    let stale = false;
+    let oldestGeneratedAt = null;
 
-    if (cache) {
-      const cached = await cache.match(cacheKey);
-      if (cached) return cached;
+    for (const area of searchAreas) {
+      const fresh = await readCacheJson(cache, areaCachePath("fresh", area, radiusKm));
+      if (fresh?.jobs) {
+        allJobs.push(...fresh.jobs);
+        areaMeta.push({ area, generatedAt: fresh.generatedAt, stale: false, quality: fresh.quality });
+        oldestGeneratedAt = oldestGeneratedAt && oldestGeneratedAt < fresh.generatedAt
+          ? oldestGeneratedAt : fresh.generatedAt;
+        continue;
+      }
+
+      const staleEntry = await readCacheJson(cache, areaCachePath("stale", area, radiusKm));
+      const paused = state.pausedUntil > Date.now();
+      const budgetExceeded = state.used >= dailyBudget;
+
+      if (paused || budgetExceeded) {
+        const message = paused
+          ? "Jooble em pausa após limite temporário."
+          : "Orçamento diário de consultas da Jooble atingido.";
+        warnings.push({ source: "Jooble", area, message });
+        if (staleEntry?.jobs) {
+          stale = true;
+          allJobs.push(...staleEntry.jobs);
+          areaMeta.push({ area, generatedAt: staleEntry.generatedAt, stale: true, quality: staleEntry.quality });
+          oldestGeneratedAt = oldestGeneratedAt && oldestGeneratedAt < staleEntry.generatedAt
+            ? oldestGeneratedAt : staleEntry.generatedAt;
+        }
+        continue;
+      }
+
+      try {
+        state.used += 1;
+        const jobs = await fetchAreaJobs(env, area, radiusKm);
+        const entry = {
+          jobs,
+          generatedAt: new Date().toISOString(),
+          quality: qualityMetrics(jobs),
+        };
+        await writeCacheJson(cache, ctx, areaCachePath("fresh", area, radiusKm), entry, cacheTtl);
+        if (jobs.length) {
+          await writeCacheJson(cache, ctx, areaCachePath("stale", area, radiusKm), entry, STALE_TTL_SECONDS);
+        }
+        allJobs.push(...jobs);
+        areaMeta.push({ area, generatedAt: entry.generatedAt, stale: false, quality: entry.quality });
+        oldestGeneratedAt = oldestGeneratedAt && oldestGeneratedAt < entry.generatedAt
+          ? oldestGeneratedAt : entry.generatedAt;
+      } catch (error) {
+        state.lastError = String(error?.message || "Erro inesperado");
+        if (error?.status === 429) {
+          state.pausedUntil = Date.now() + pauseSeconds * 1000;
+        }
+        warnings.push({ source: "Jooble", area, message: state.lastError });
+        if (staleEntry?.jobs) {
+          stale = true;
+          allJobs.push(...staleEntry.jobs);
+          areaMeta.push({ area, generatedAt: staleEntry.generatedAt, stale: true, quality: staleEntry.quality });
+          oldestGeneratedAt = oldestGeneratedAt && oldestGeneratedAt < staleEntry.generatedAt
+            ? oldestGeneratedAt : staleEntry.generatedAt;
+        }
+      }
     }
 
-    try {
-      const jobs = await fetchJobs(env, areas, radiusKm);
-      const response = json({ jobs }, 200, cacheTtl);
-      if (cache && ctx?.waitUntil) ctx.waitUntil(cache.put(cacheKey, response.clone()));
-      return response;
-    } catch (error) {
+    await writeSourceState(cache, ctx, state);
+    const jobs = dedupeJobs(allJobs);
+    const body = {
+      jobs,
+      generatedAt: oldestGeneratedAt,
+      stale,
+      warnings,
+      areas: areaMeta,
+      sources: [{
+        name: "Jooble",
+        configured: true,
+        lastError: state.lastError,
+        pausedUntil: state.pausedUntil > Date.now() ? new Date(state.pausedUntil).toISOString() : null,
+      }],
+    };
+
+    if (!jobs.length && warnings.length) {
       return json({
-        jobs: [],
+        ...body,
         error: {
           code: "SOURCES_UNAVAILABLE",
           message: "A fonte configurada não respondeu agora.",
         },
-        warnings: [{ source: "Jooble", message: String(error?.message || "Erro inesperado") }],
       }, 502);
     }
+    return json(body, 200, Math.min(cacheTtl, 900));
   },
 };

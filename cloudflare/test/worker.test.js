@@ -105,3 +105,86 @@ test("limpa empresa que é apenas slogan de recrutamento", () => {
   }, "Tecnologia");
   assert.equal(job.company, "Empresa não informada");
 });
+
+
+function fakeCache() {
+  const store = new Map();
+  return {
+    store,
+    async match(request) {
+      const response = store.get(request.url);
+      return response ? response.clone() : undefined;
+    },
+    async put(request, response) {
+      store.set(request.url, response.clone());
+    },
+  };
+}
+
+function joobleResponse(title) {
+  return new Response(JSON.stringify({
+    jobs: [{
+      id: title,
+      title,
+      company: "Empresa Exemplo",
+      location: "Belo Horizonte - MG",
+      snippet: "Trabalho presencial em Belo Horizonte",
+      salary: "R$ 2.500",
+      updated: "2026-12-23T12:00:00Z",
+      link: "https://example.com/vaga",
+    }],
+  }), { status: 200, headers: { "content-type": "application/json" } });
+}
+
+test("cache por área reaproveita área comum entre combinações", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  let calls = 0;
+  globalThis.caches = { default: fakeCache() };
+  globalThis.fetch = async (_url, options) => {
+    calls += 1;
+    const body = JSON.parse(options.body);
+    return joobleResponse(body.keywords.includes("vendas") ? "Vendedor" : "Analista de Suporte");
+  };
+  try {
+    const env = { JOOBLE_API_KEY: "test", CACHE_TTL_SECONDS: "21600" };
+    const first = await worker.fetch(new Request("https://api.example/jobs?areas=Tecnologia,Vendas"), env, {});
+    assert.equal(first.status, 200);
+    assert.equal(calls, 2);
+    const second = await worker.fetch(new Request("https://api.example/jobs?areas=Vendas,Saúde"), env, {});
+    assert.equal(second.status, 200);
+    assert.equal(calls, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.caches = originalCaches;
+  }
+});
+
+test("429 usa última lista boa e marca resposta como antiga", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  const cache = fakeCache();
+  globalThis.caches = { default: cache };
+  let fail = false;
+  globalThis.fetch = async () => fail
+    ? new Response("limited", { status: 429 })
+    : joobleResponse("Vendedor");
+  try {
+    const env = { JOOBLE_API_KEY: "test", CACHE_TTL_SECONDS: "21600" };
+    const first = await worker.fetch(new Request("https://api.example/jobs?areas=Vendas"), env, {});
+    assert.equal(first.status, 200);
+    for (const key of [...cache.store.keys()]) {
+      if (key.includes("/fresh/")) cache.store.delete(key);
+    }
+    fail = true;
+    const second = await worker.fetch(new Request("https://api.example/jobs?areas=Vendas"), env, {});
+    const body = await second.json();
+    assert.equal(second.status, 200);
+    assert.equal(body.stale, true);
+    assert.equal(body.jobs.length, 1);
+    assert.match(body.warnings[0].message, /429/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.caches = originalCaches;
+  }
+});
