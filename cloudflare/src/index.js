@@ -136,12 +136,24 @@ function isClearlyOutsideRegion(title, description, salary) {
   const text = fold(`${title} ${description}`);
   const foreignConflict = [
     "ucrania", "forcas armadas", "linha de frente", "sistemas de granadas",
-    "servico militar", "unidades militares",
+    "servico militar", "unidades militares", "relocate to", "us market",
+    "itajai", "unisul",
   ].some((term) => text.includes(term));
   const foreignSalary = /us\$|usd|eur|€/i.test(String(salary ?? ""));
   const localEvidence = ["belo horizonte", "minas gerais", "regiao metropolitana", " bh"]
     .some((term) => text.includes(term));
   return foreignConflict || (foreignSalary && !localEvidence);
+}
+
+function isAreaMismatch(title, area) {
+  const text = fold(title);
+  const mismatches = {
+    "Financeiro": ["trafego pago", "social media", "marketing digital"],
+    "Marketing": ["servico social", "assistente social"],
+    "Beleza e Estética": ["professor", "gerente de contas"],
+    "Educação": ["auxiliar de servicos gerais"],
+  };
+  return (mismatches[area] ?? []).some((term) => text.includes(term));
 }
 
 function cleanCompany(value, title) {
@@ -184,6 +196,7 @@ export function normalizeJoobleJob(item, requestedArea) {
   if (!city) return null;
   const description = cleanText(item?.snippet || item?.description, 2000);
   if (isClearlyOutsideRegion(title, description, item?.salary)) return null;
+  if (isAreaMismatch(title, requestedArea)) return null;
   const [neighborhood, lat, lng] = detectNeighborhood(location, city, `${title} ${description}`);
   const [salaryMin, salaryMax] = parseSalary(item?.salary);
   const company = cleanCompany(item?.company, title);
@@ -317,7 +330,7 @@ export default {
     const cacheTtl = Math.max(300, Number(env.CACHE_TTL_SECONDS || 21600));
     const cacheUrl = new URL(url);
     cacheUrl.search = new URLSearchParams({
-      qualityVersion: "4",
+      qualityVersion: "5",
       areas: [...areas].sort().join(","),
       city: url.searchParams.get("city") || "Belo Horizonte",
       radiusKm: String(radiusKm),

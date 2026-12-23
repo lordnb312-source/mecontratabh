@@ -83,6 +83,19 @@ test("não confunde profissional com bairro Sion", () => {
   assert.equal(job.neighborhood, "");
 });
 
+test("descarta vaga de outra cidade e incompatível com a área", () => {
+  assert.equal(normalizeJoobleJob({
+    title: "PROFESSOR ES II - Psicologia | Unisul - Itajaí",
+    location: "Belo Horizonte - MG",
+    snippet: "Docência presencial",
+  }, "Educação"), null);
+  assert.equal(normalizeJoobleJob({
+    title: "Analista de Tráfego Pago",
+    location: "Belo Horizonte - MG",
+    snippet: "Campanhas digitais",
+  }, "Financeiro"), null);
+});
+
 test("limpa empresa que é apenas slogan de recrutamento", () => {
   const job = normalizeJoobleJob({
     title: "Analista de Suporte Junior",
