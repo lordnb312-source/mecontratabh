@@ -112,7 +112,8 @@ function detectNeighborhood(location, city, description = "") {
   for (const text of [location, description]) {
     const folded = fold(text);
     for (const [key, value] of Object.entries(NEIGHBORHOODS)) {
-      if (key !== "centro" && folded.includes(key)) return value;
+      const pattern = new RegExp(`(^|[^a-z])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z]|$)`);
+      if (key !== "centro" && pattern.test(folded)) return value;
     }
   }
   if (fold(location).includes("centro")) return NEIGHBORHOODS.centro;
@@ -316,7 +317,7 @@ export default {
     const cacheTtl = Math.max(300, Number(env.CACHE_TTL_SECONDS || 21600));
     const cacheUrl = new URL(url);
     cacheUrl.search = new URLSearchParams({
-      qualityVersion: "3",
+      qualityVersion: "4",
       areas: [...areas].sort().join(","),
       city: url.searchParams.get("city") || "Belo Horizonte",
       radiusKm: String(radiusKm),

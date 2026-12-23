@@ -73,6 +73,16 @@ test("detecta bairro citado no título da vaga", () => {
   assert.equal(job.neighborhood, "Buritis");
 });
 
+test("não confunde profissional com bairro Sion", () => {
+  const job = normalizeJoobleJob({
+    title: "Cozinheiro",
+    company: "Restaurante Exemplo",
+    location: "Belo Horizonte - MG",
+    snippet: "Área e especialização profissional: Alimentação",
+  }, "Alimentação");
+  assert.equal(job.neighborhood, "");
+});
+
 test("limpa empresa que é apenas slogan de recrutamento", () => {
   const job = normalizeJoobleJob({
     title: "Analista de Suporte Junior",
