@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: mecontrata-bh-api
+    runtime: docker
+    plan: free
+    rootDir: backend
+    healthCheckPath: /health
+    envVars:
+      - key: JOOBLE_API_KEY
+        sync: false
+      - key: CACHE_TTL_SECONDS
+        value: "21600"
+      - key: MAX_PAGES_PER_AREA
+        value: "1"
