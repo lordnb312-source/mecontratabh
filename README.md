@@ -5,7 +5,8 @@ Aplicativo Android de vagas para Belo Horizonte e região metropolitana, com ran
 ## Estrutura
 
 - `android/` — aplicativo Android (Kotlin e Jetpack Compose).
-- `backend/` — serviço que consulta fontes permitidas de vagas e entrega os resultados normalizados ao aplicativo.
+- `backend/` — serviço Python que consulta fontes permitidas de vagas e entrega os resultados normalizados ao aplicativo.
+- `cloudflare/` — versão gratuita do backend para Cloudflare Workers.
 
 ## Fontes de vagas
 
