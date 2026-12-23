@@ -69,6 +69,60 @@ const NEIGHBORHOODS = {
   "prado": ["Prado", -19.9230, -43.9620],
   "carlos prates": ["Carlos Prates", -19.9150, -43.9580],
   "sao pedro": ["São Pedro", -19.9430, -43.9280],
+  "jaragua": ["Jaraguá", -19.8640, -43.9640],
+  "dona clara": ["Dona Clara", -19.8740, -43.9470],
+  "ouro preto": ["Ouro Preto", -19.8740, -43.9660],
+  "santa amelia": ["Santa Amélia", -19.8530, -43.9680],
+  "santa monica": ["Santa Mônica", -19.8420, -43.9780],
+  "ceu azul": ["Céu Azul", -19.8190, -43.9770],
+  "jardim leblon": ["Jardim Leblon", -19.8140, -43.9640],
+  "planalto": ["Planalto", -19.8320, -43.9480],
+  "itapoa": ["Itapoã", -19.8240, -43.9450],
+  "sao luiz": ["São Luiz", -19.8660, -43.9750],
+  "braunas": ["Braúnas", -19.8670, -43.9950],
+  "manacas": ["Manacás", -19.8860, -44.0000],
+  "alipio de melo": ["Alípio de Melo", -19.8920, -44.0120],
+  "padre eustaquio": ["Padre Eustáquio", -19.9150, -43.9660],
+  "nova suissa": ["Nova Suíça", -19.9310, -43.9820],
+  "salgado filho": ["Salgado Filho", -19.9340, -43.9950],
+  "betania": ["Betânia", -19.9620, -44.0150],
+  "estoril": ["Estoril", -19.9600, -43.9780],
+  "sao bento": ["São Bento", -19.9640, -43.9440],
+  "villa da serra": ["Vila da Serra", -19.9790, -43.9450],
+  "serra": ["Serra", -19.9380, -43.9180],
+  "santa lucia": ["Santa Lúcia", -19.9490, -43.9260],
+  "carmo": ["Carmo", -19.9400, -43.9350],
+  "cruzeiro": ["Cruzeiro", -19.9450, -43.9280],
+  "gameleira": ["Gameleira", -19.9240, -43.9850],
+  "cabana": ["Cabana do Pai Tomás", -19.9340, -44.0200],
+  "milionarios": ["Milionários", -19.9840, -44.0350],
+  "teixeira dias": ["Teixeira Dias", -19.9900, -44.0200],
+  "lindéia": ["Lindéia", -19.9980, -44.0300],
+  "regina": ["Regina", -19.9950, -44.0450],
+  "tirol": ["Tirol", -19.9860, -44.0550],
+  "independencia": ["Independência", -20.0050, -44.0350],
+  "vale do jatoba": ["Vale do Jatobá", -20.0150, -44.0250],
+  "piratininga": ["Piratininga", -19.8250, -43.9250],
+  "ribeiro de abreu": ["Ribeiro de Abreu", -19.8580, -43.9000],
+  "goiania": ["Goiânia", -19.8710, -43.9010],
+  "sao paulo": ["São Paulo", -19.8880, -43.9080],
+  "fernao dias": ["Fernão Dias", -19.8950, -43.9130],
+  "santa ines": ["Santa Inês", -19.9000, -43.9100],
+  "boa vista": ["Boa Vista", -19.8950, -43.9050],
+  "nova vista": ["Nova Vista", -19.9050, -43.8950],
+  "sao geraldo": ["São Geraldo", -19.9080, -43.9050],
+  "casa branca": ["Casa Branca", -19.9180, -43.8980],
+  "sagrada familia": ["Sagrada Família", -19.9080, -43.9210],
+  "horto": ["Horto", -19.9030, -43.9210],
+  "pompeia": ["Pompéia", -19.9060, -43.9100],
+  "esplanada": ["Esplanada", -19.9140, -43.9070],
+  "vera cruz": ["Vera Cruz", -19.9200, -43.9000],
+  "alto vera cruz": ["Alto Vera Cruz", -19.9240, -43.8950],
+  "granja de freitas": ["Granja de Freitas", -19.9180, -43.8890],
+  "taquaril": ["Taquaril", -19.9260, -43.8860],
+  "baleia": ["Baleia", -19.9320, -43.9000],
+  "paraiso": ["Paraíso", -19.9220, -43.9150],
+  "santa efigenia": ["Santa Efigênia", -19.9230, -43.9180],
 };
 
 export function fold(value) {
@@ -192,9 +246,16 @@ export function normalizeJoobleJob(item, requestedArea) {
   const title = cleanText(item?.title, 300);
   if (!title) return null;
   const location = cleanText(item?.location, 300);
-  const city = detectCity(location);
+  let city = detectCity(location);
   if (!city) return null;
   const description = cleanText(item?.snippet || item?.description, 2000);
+  if (city === "Belo Horizonte") {
+    const explicitText = fold(`${title} ${description}`);
+    const explicitCity = Object.keys(METRO_CITIES)
+      .filter((candidate) => candidate !== "Belo Horizonte")
+      .find((candidate) => new RegExp(`\\b(em|para|local|unidade)\\s+(de\\s+)?${fold(candidate).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(explicitText));
+    if (explicitCity) city = explicitCity;
+  }
   if (isClearlyOutsideRegion(title, description, item?.salary)) return null;
   if (isAreaMismatch(title, requestedArea)) return null;
   const [neighborhood, lat, lng] = detectNeighborhood(location, city, `${title} ${description}`);
@@ -208,6 +269,7 @@ export function normalizeJoobleJob(item, requestedArea) {
     area: requestedArea,
     description,
     neighborhood,
+    locationConfidence: neighborhood ? "neighborhood" : "city",
     city,
     lat,
     lng,
@@ -298,7 +360,7 @@ async function fetchAreaJobs(env, area, radiusKm) {
   return dedupeJobs(jobs);
 }
 
-const CACHE_VERSION = "6";
+const CACHE_VERSION = "7";
 const STALE_TTL_SECONDS = 48 * 60 * 60;
 
 function cacheRequest(path) {
@@ -386,6 +448,29 @@ export default {
         }],
         cacheTtlSeconds: Number(env.CACHE_TTL_SECONDS || 21600),
         staleTtlSeconds: STALE_TTL_SECONDS,
+      });
+    }
+
+    if (url.pathname === "/quality/status") {
+      const radiusKm = Math.max(1, Math.min(100, Number(url.searchParams.get("radiusKm") || 20)));
+      const areas = [];
+      let total = 0;
+      let salary = 0;
+      let neighborhood = 0;
+      for (const area of AREAS) {
+        const entry = await readCacheJson(cache, areaCachePath("fresh", area, radiusKm))
+          || await readCacheJson(cache, areaCachePath("stale", area, radiusKm));
+        if (!entry?.jobs) continue;
+        areas.push({ area, generatedAt: entry.generatedAt, quality: entry.quality });
+        total += entry.jobs.length;
+        salary += entry.jobs.filter((job) => job.salaryMin || job.salaryMax).length;
+        neighborhood += entry.jobs.filter((job) => job.neighborhood).length;
+      }
+      const pct = (count) => total ? Math.round((count / total) * 100) : 0;
+      return json({
+        areas,
+        totals: { jobs: total, salaryPct: pct(salary), neighborhoodPct: pct(neighborhood) },
+        note: "Somente cache local; esta rota não consulta a Jooble.",
       });
     }
 

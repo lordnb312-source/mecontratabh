@@ -188,3 +188,25 @@ test("429 usa última lista boa e marca resposta como antiga", async () => {
     globalThis.caches = originalCaches;
   }
 });
+
+
+test("detecta bairro expandido e confiança de localização", () => {
+  const job = normalizeJoobleJob({
+    title: "Atendente - Padre Eustáquio",
+    company: "Loja Exemplo",
+    location: "Belo Horizonte - MG",
+    snippet: "Atendimento presencial",
+  }, "Atendimento ao Cliente");
+  assert.equal(job.neighborhood, "Padre Eustáquio");
+  assert.equal(job.locationConfidence, "neighborhood");
+});
+
+test("corrige cidade metropolitana explícita no texto", () => {
+  const job = normalizeJoobleJob({
+    title: "Vendedor para unidade em Contagem",
+    company: "Loja Exemplo",
+    location: "Belo Horizonte - MG",
+    snippet: "Vaga presencial para unidade em Contagem",
+  }, "Vendas");
+  assert.equal(job.city, "Contagem");
+});
