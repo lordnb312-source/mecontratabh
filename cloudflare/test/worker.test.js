@@ -63,6 +63,16 @@ test("marca híbrido quando há trabalho presencial e remoto", () => {
   assert.equal(job.mode, "HIBRIDO");
 });
 
+test("detecta bairro citado no título da vaga", () => {
+  const job = normalizeJoobleJob({
+    title: "Operador de Loja - BH Buritis",
+    company: "Loja Exemplo",
+    location: "Belo Horizonte - MG",
+    snippet: "Atendimento ao cliente e reposição de mercadorias",
+  }, "Comércio Varejista");
+  assert.equal(job.neighborhood, "Buritis");
+});
+
 test("limpa empresa que é apenas slogan de recrutamento", () => {
   const job = normalizeJoobleJob({
     title: "Analista de Suporte Junior",
