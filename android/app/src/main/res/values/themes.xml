@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MeContrataBH" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F7FAF8</item>
+        <item name="android:statusBarColor">#0B6E4F</item>
+    </style>
+</resources>

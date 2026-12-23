@@ -1,0 +1,16 @@
+# Segredos e ambiente local
+.env
+*.env
+local.properties
+
+# Android / Gradle
+.gradle/
+build/
+*/build/
+*.apk
+*.aab
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
