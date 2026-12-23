@@ -93,22 +93,53 @@ function detectCity(location) {
   }) ?? null;
 }
 
-function detectNeighborhood(location, city) {
-  const folded = fold(location);
-  for (const [key, value] of Object.entries(NEIGHBORHOODS)) {
-    if (folded.includes(key)) return value;
+function detectNeighborhood(location, city, description = "") {
+  for (const text of [location, description]) {
+    const folded = fold(text);
+    for (const [key, value] of Object.entries(NEIGHBORHOODS)) {
+      if (key !== "centro" && folded.includes(key)) return value;
+    }
   }
+  if (fold(location).includes("centro")) return NEIGHBORHOODS.centro;
   const [lat, lng] = METRO_CITIES[city] ?? [null, null];
   return ["", lat, lng];
 }
 
 function detectMode(title, description, type = "") {
   const text = fold(`${title} ${description} ${type}`);
-  if (text.includes("hibrido") || text.includes("hybrid")) return "HIBRIDO";
-  if (["remoto", "home office", "remote", "trabalho a distancia"].some((term) => text.includes(term))) {
-    return "REMOTO";
-  }
+  const remote = ["remoto", "home office", "remote", "trabalho a distancia"]
+    .some((term) => text.includes(term));
+  const onsite = ["presencial", "on-site", "onsite", "no local"]
+    .some((term) => text.includes(term));
+  if (text.includes("hibrido") || text.includes("hybrid") || (remote && onsite)) return "HIBRIDO";
+  if (remote) return "REMOTO";
   return "PRESENCIAL";
+}
+
+function isClearlyOutsideRegion(title, description, salary) {
+  const text = fold(`${title} ${description}`);
+  const foreignConflict = [
+    "ucrania", "forcas armadas", "linha de frente", "sistemas de granadas",
+    "servico militar", "unidades militares",
+  ].some((term) => text.includes(term));
+  const foreignSalary = /us\$|usd|eur|€/i.test(String(salary ?? ""));
+  const localEvidence = ["belo horizonte", "minas gerais", "regiao metropolitana", " bh"]
+    .some((term) => text.includes(term));
+  return foreignConflict || (foreignSalary && !localEvidence);
+}
+
+function cleanCompany(value, title) {
+  const company = cleanText(value, 200)
+    .replace(/[#*_~`]/g, " ")
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const folded = fold(company);
+  if (!company || folded === fold(title) || folded.startsWith("venha ser") ||
+      ["administrador de redes", "consultor de vendas"].includes(folded)) {
+    return "Empresa não informada";
+  }
+  return company;
 }
 
 function parseSalary(text) {
@@ -136,9 +167,10 @@ export function normalizeJoobleJob(item, requestedArea) {
   const city = detectCity(location);
   if (!city) return null;
   const description = cleanText(item?.snippet || item?.description, 2000);
-  const [neighborhood, lat, lng] = detectNeighborhood(location, city);
+  if (isClearlyOutsideRegion(title, description, item?.salary)) return null;
+  const [neighborhood, lat, lng] = detectNeighborhood(location, city, description);
   const [salaryMin, salaryMax] = parseSalary(item?.salary);
-  const company = cleanText(item?.company, 200) || "Empresa não informada";
+  const company = cleanCompany(item?.company, title);
   const sourceUrl = cleanText(item?.link, 1000);
   return {
     id: String(item?.id ?? `${fold(title)}-${fold(company)}`).trim(),
@@ -203,9 +235,21 @@ async function fetchJobs(env, areas, radiusKm) {
   const seen = new Set();
   return jobs
     .filter((job) => {
-      const key = `${fold(job.title)}|${fold(job.company)}|${fold(job.city)}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
+      const companyKey = fold(job.company)
+        .replace(/\b(group|grupo|brasil|ltda|eireli|sa)\b/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const descriptionKey = fold(job.description)
+        .replace(/[^a-z0-9 ]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 180);
+      const keys = [
+        `${fold(job.title)}|${companyKey}|${fold(job.city)}`,
+        `${fold(job.title)}|${descriptionKey}`,
+      ];
+      if (keys.some((key) => seen.has(key))) return false;
+      keys.forEach((key) => seen.add(key));
       return true;
     })
     .sort((a, b) => b.publishedAtMillis - a.publishedAtMillis)
@@ -247,6 +291,7 @@ export default {
     const cacheTtl = Math.max(300, Number(env.CACHE_TTL_SECONDS || 21600));
     const cacheUrl = new URL(url);
     cacheUrl.search = new URLSearchParams({
+      qualityVersion: "2",
       areas: [...areas].sort().join(","),
       city: url.searchParams.get("city") || "Belo Horizonte",
       radiusKm: String(radiusKm),

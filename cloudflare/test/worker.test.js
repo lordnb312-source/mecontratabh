@@ -42,3 +42,33 @@ test("descarta vaga fora da RMBH", () => {
     location: "São Paulo - SP",
   }, "Vendas"), null);
 });
+
+test("descarta vaga estrangeira classificada incorretamente em BH", () => {
+  assert.equal(normalizeJoobleJob({
+    title: "Especialista em Sistemas de Granadas",
+    company: "Combined",
+    location: "Belo Horizonte - MG",
+    snippet: "Serviço oficial nas unidades militares das Forças Armadas da Ucrânia",
+    salary: "US$ 1100 – 2800 por mês",
+  }, "Tecnologia"), null);
+});
+
+test("marca híbrido quando há trabalho presencial e remoto", () => {
+  const job = normalizeJoobleJob({
+    title: "Analista de Suporte",
+    company: "Empresa Exemplo",
+    location: "Belo Horizonte - MG",
+    snippet: "Provide on-site and remote technical support to users",
+  }, "Tecnologia");
+  assert.equal(job.mode, "HIBRIDO");
+});
+
+test("limpa empresa que é apenas slogan de recrutamento", () => {
+  const job = normalizeJoobleJob({
+    title: "Analista de Suporte Junior",
+    company: "VENHA SER #SANGUELARANJA 🧡🚀",
+    location: "Belo Horizonte - MG",
+    snippet: "Suporte técnico presencial em Belo Horizonte",
+  }, "Tecnologia");
+  assert.equal(job.company, "Empresa não informada");
+});
