@@ -210,3 +210,22 @@ test("corrige cidade metropolitana explícita no texto", () => {
   }, "Vendas");
   assert.equal(job.city, "Contagem");
 });
+
+test("não confunde palavra comum com bairro ambíguo", () => {
+  const comum = normalizeJoobleJob({
+    title: "Consultor de Vendas",
+    company: "Empresa Exemplo",
+    location: "Belo Horizonte - MG",
+    snippet: "Você tem paixão por vendas e busca independência financeira",
+  }, "Vendas");
+  assert.equal(comum.neighborhood, "");
+  assert.equal(comum.locationConfidence, "city");
+
+  const contextual = normalizeJoobleJob({
+    title: "Consultor de Vendas",
+    company: "Empresa Exemplo",
+    location: "Belo Horizonte - MG",
+    snippet: "Vaga presencial para unidade no bairro Independência",
+  }, "Vendas");
+  assert.equal(contextual.neighborhood, "Independência");
+});

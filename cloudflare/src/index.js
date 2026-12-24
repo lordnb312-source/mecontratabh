@@ -162,12 +162,32 @@ function detectCity(location) {
   }) ?? null;
 }
 
+const AMBIGUOUS_NEIGHBORHOODS = new Set([
+  "independencia", "floresta", "serra", "carmo", "cruzeiro", "horto",
+  "baleia", "paraiso", "castelo", "prado", "regina", "tirol", "sao paulo",
+  "boa vista", "nova vista", "casa branca", "cabana", "milionarios",
+]);
+
 function detectNeighborhood(location, city, description = "") {
-  for (const text of [location, description]) {
+  for (const [index, text] of [location, description].entries()) {
     const folded = fold(text);
     for (const [key, value] of Object.entries(NEIGHBORHOODS)) {
-      const pattern = new RegExp(`(^|[^a-z])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z]|$)`);
-      if (key !== "centro" && pattern.test(folded)) return value;
+      if (key === "centro") continue;
+      const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const pattern = new RegExp(`(^|[^a-z])${escaped}([^a-z]|$)`);
+      if (!pattern.test(folded)) continue;
+      // Na descrição, nomes que também são palavras comuns só contam com
+      // contexto de lugar ("bairro Independência", "unidade no Prado"...),
+      // para não transformar "busca independência" em localização.
+      if (index === 1 && AMBIGUOUS_NEIGHBORHOODS.has(key)) {
+        const contextual = new RegExp(
+          `(bairro|local|unidade|loja|regiao|endereco)\\s+(de\\s+|do\\s+|da\\s+|no\\s+|na\\s+)?${escaped}([^a-z]|$)` +
+          `|(^|[^a-z])(em|no|na)\\s+(o\\s+|a\\s+)?${escaped}([^a-z]|$)` +
+          `|(^|[^a-z])${escaped}\\s*[-,/]\\s*(bh|belo horizonte)([^a-z]|$)`,
+        );
+        if (!contextual.test(folded)) continue;
+      }
+      return value;
     }
   }
   if (fold(location).includes("centro")) return NEIGHBORHOODS.centro;
@@ -360,7 +380,7 @@ async function fetchAreaJobs(env, area, radiusKm) {
   return dedupeJobs(jobs);
 }
 
-const CACHE_VERSION = "7";
+const CACHE_VERSION = "8";
 const STALE_TTL_SECONDS = 48 * 60 * 60;
 
 function cacheRequest(path) {
