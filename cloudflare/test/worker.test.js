@@ -272,3 +272,25 @@ test("rota de qualidade responde sem consultar a fonte", async () => {
     globalThis.caches = originalCaches;
   }
 });
+
+test("compatibilidade pontua e explica sem inventar", async () => {
+  const response = await worker.fetch(new Request("https://api.example/fit", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      profile: { areas: ["Vendas"], roles: ["vendedor"], skills: ["atendimento"],
+        city: "Belo Horizonte", modes: ["PRESENCIAL"], minSalary: 2000 },
+      jobs: [
+        { id: "a", area: "Vendas", title: "Vendedor", description: "atendimento ao cliente",
+          city: "Belo Horizonte", mode: "PRESENCIAL", salaryMax: 2500 },
+        { id: "b", area: "Saúde", title: "Enfermeiro", description: "hospital",
+          city: "Betim", mode: "PRESENCIAL", salaryMax: 1500 },
+      ],
+    }),
+  }), {}, {});
+  const body = await response.json();
+  assert.equal(body.ranked[0].id, "a");
+  assert.ok(body.ranked[0].score >= 90);
+  assert.ok(body.ranked[0].reasons.length >= 3);
+  assert.ok(body.ranked[1].gaps.length >= 2);
+});

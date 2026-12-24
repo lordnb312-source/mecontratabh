@@ -466,6 +466,38 @@ function qualityMetrics(jobs) {
   };
 }
 
+function fitScore(profile, job) {
+  let score = 0;
+  const reasons = [];
+  const gaps = [];
+  const areas = (profile.areas || []).map(fold);
+  if (areas.includes(fold(job.area || ""))) { score += 35; reasons.push("Área que você procura"); }
+  else gaps.push("Área diferente das suas");
+  const keywords = [...(profile.roles || []), ...(profile.skills || [])].map(fold).filter(Boolean);
+  const text = fold(`${job.title || ""} ${job.description || ""}`);
+  const matched = keywords.filter((k) => text.includes(k));
+  if (keywords.length) {
+    score += Math.round(30 * matched.length / keywords.length);
+    if (matched.length) reasons.push(`Combina com: ${matched.slice(0, 3).join(", ")}`);
+    else gaps.push("Cargo/habilidades não aparecem na vaga");
+  }
+  if (profile.city && fold(profile.city) === fold(job.city || "")) { score += 15; reasons.push("Na sua cidade"); }
+  else if (job.city) gaps.push(`Cidade: ${job.city}`);
+  if (profile.neighborhood && job.neighborhood && fold(profile.neighborhood) === fold(job.neighborhood)) {
+    score += 5; reasons.push("No seu bairro");
+  }
+  const modes = (profile.modes || []).map((m) => String(m).toUpperCase());
+  if (modes.length && modes.includes(job.mode)) { score += 10; reasons.push("Modelo que você aceita"); }
+  else if (modes.length) gaps.push("Modelo diferente do desejado");
+  if (profile.minSalary && (job.salaryMax || job.salaryMin)) {
+    if ((job.salaryMax || job.salaryMin) >= profile.minSalary) { score += 10; reasons.push("Salário dentro do mínimo"); }
+    else gaps.push("Salário abaixo do mínimo");
+  } else if (profile.minSalary) {
+    gaps.push("Salário não informado");
+  }
+  return { score: Math.min(100, score), reasons, gaps };
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -514,6 +546,17 @@ export default {
         totals: { jobs: total, salaryPct: pct(salary), neighborhoodPct: pct(neighborhood) },
         note: "Somente cache; esta rota não consulta a Jooble.",
       });
+    }
+
+
+    if (url.pathname === "/fit" && request.method === "POST") {
+      let payload;
+      try { payload = await request.json(); } catch { return json({ error: { code: "INVALID_JSON" } }, 400); }
+      const profile = payload?.profile || {};
+      const jobs = Array.isArray(payload?.jobs) ? payload.jobs.slice(0, 100) : [];
+      const ranked = jobs.map((job) => ({ id: job.id, ...fitScore(profile, job) }))
+        .sort((a, b) => b.score - a.score);
+      return json({ ranked, note: "Compatibilidade calculada sem IA e sem guardar perfil." });
     }
 
     if (url.pathname !== "/jobs") {
