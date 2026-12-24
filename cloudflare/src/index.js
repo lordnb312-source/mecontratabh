@@ -348,7 +348,7 @@ function dedupeJobs(jobs) {
     .slice(0, 300);
 }
 
-async function fetchAreaJobs(env, area, radiusKm) {
+async function fetchAreaJobs(env, area, radiusKm, city = "Belo Horizonte") {
   const maxPages = Math.max(1, Math.min(2, Number(env.MAX_PAGES_PER_AREA || 1)));
   const jobs = [];
   for (let page = 1; page <= maxPages; page += 1) {
@@ -357,7 +357,7 @@ async function fetchAreaJobs(env, area, radiusKm) {
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({
         keywords: AREA_KEYWORDS[area] || area,
-        location: "Belo Horizonte, Minas Gerais",
+        location: `${city}, Minas Gerais`,
         radius: String(nearestRadius(radiusKm)),
         page,
         ResultOnPage: 20,
@@ -387,8 +387,9 @@ function cacheRequest(path) {
   return new Request(`https://cache.beagatrampo.local/${path}`, { method: "GET" });
 }
 
-function areaCachePath(kind, area, radiusKm) {
-  return `${kind}/v${CACHE_VERSION}/${encodeURIComponent(fold(area))}/belo-horizonte/r${nearestRadius(radiusKm)}`;
+function areaCachePath(kind, area, radiusKm, city = "Belo Horizonte") {
+  const citySlug = encodeURIComponent(fold(city).replace(/\s+/g, "-"));
+  return `${kind}/v${CACHE_VERSION}/${encodeURIComponent(fold(area))}/${citySlug}/r${nearestRadius(radiusKm)}`;
 }
 
 async function readCacheJson(cache, path, env = {}) {
@@ -498,8 +499,8 @@ export default {
       let salary = 0;
       let neighborhood = 0;
       for (const area of AREAS) {
-        const entry = await readCacheJson(cache, areaCachePath("fresh", area, radiusKm), env)
-          || await readCacheJson(cache, areaCachePath("stale", area, radiusKm), env);
+        const entry = await readCacheJson(cache, areaCachePath("fresh", area, radiusKm, requestedCity), env)
+          || await readCacheJson(cache, areaCachePath("stale", area, radiusKm, requestedCity), env);
         if (!entry?.jobs) continue;
         areas.push({ area, generatedAt: entry.generatedAt, quality: entry.quality });
         total += entry.jobs.length;
@@ -529,6 +530,7 @@ export default {
       }, 503);
     }
 
+    const requestedCity = detectCity(url.searchParams.get("city") || "") || "Belo Horizonte";
     const areas = canonicalAreas(url.searchParams.get("areas"));
     const searchAreas = areas.length ? areas : ["Administrativo"];
     const radiusKm = Math.max(1, Math.min(100, Number(url.searchParams.get("radiusKm") || 20)));
@@ -543,7 +545,7 @@ export default {
     let oldestGeneratedAt = null;
 
     for (const area of searchAreas) {
-      const fresh = await readCacheJson(cache, areaCachePath("fresh", area, radiusKm), env);
+      const fresh = await readCacheJson(cache, areaCachePath("fresh", area, radiusKm, requestedCity), env);
       if (fresh?.jobs) {
         allJobs.push(...fresh.jobs);
         areaMeta.push({ area, generatedAt: fresh.generatedAt, stale: false, quality: fresh.quality });
@@ -552,7 +554,7 @@ export default {
         continue;
       }
 
-      const staleEntry = await readCacheJson(cache, areaCachePath("stale", area, radiusKm), env);
+      const staleEntry = await readCacheJson(cache, areaCachePath("stale", area, radiusKm, requestedCity), env);
       const paused = state.pausedUntil > Date.now();
       const budgetExceeded = state.used >= dailyBudget;
 
@@ -573,15 +575,15 @@ export default {
 
       try {
         state.used += 1;
-        const jobs = await fetchAreaJobs(env, area, radiusKm);
+        const jobs = await fetchAreaJobs(env, area, radiusKm, requestedCity);
         const entry = {
           jobs,
           generatedAt: new Date().toISOString(),
           quality: qualityMetrics(jobs),
         };
-        await writeCacheJson(cache, ctx, areaCachePath("fresh", area, radiusKm), entry, cacheTtl, env);
+        await writeCacheJson(cache, ctx, areaCachePath("fresh", area, radiusKm, requestedCity), entry, cacheTtl, env);
         if (jobs.length) {
-          await writeCacheJson(cache, ctx, areaCachePath("stale", area, radiusKm), entry, STALE_TTL_SECONDS, env);
+          await writeCacheJson(cache, ctx, areaCachePath("stale", area, radiusKm, requestedCity), entry, STALE_TTL_SECONDS, env);
         }
         allJobs.push(...jobs);
         areaMeta.push({ area, generatedAt: entry.generatedAt, stale: false, quality: entry.quality });

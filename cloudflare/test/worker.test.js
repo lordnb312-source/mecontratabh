@@ -229,3 +229,32 @@ test("não confunde palavra comum com bairro ambíguo", () => {
   }, "Vendas");
   assert.equal(contextual.neighborhood, "Independência");
 });
+
+test("busca direcionada por cidade metropolitana", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  let location = "";
+  globalThis.caches = { default: fakeCache() };
+  globalThis.fetch = async (_url, options) => {
+    location = JSON.parse(options.body).location;
+    return new Response(JSON.stringify({
+      jobs: [{
+        id: 1, title: "Operador de Estoque", company: "Empresa Exemplo",
+        location: "Contagem - MG", snippet: "Trabalho presencial em Contagem",
+        salary: "R$ 2.200", updated: "2026-12-23T12:00:00Z",
+        link: "https://example.com/vaga",
+      }],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const env = { JOOBLE_API_KEY: "test" };
+    const response = await worker.fetch(
+      new Request("https://api.example/jobs?areas=Logística&city=Contagem"), env, {});
+    const body = await response.json();
+    assert.equal(location, "Contagem, Minas Gerais");
+    assert.equal(body.jobs[0].city, "Contagem");
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.caches = originalCaches;
+  }
+});
