@@ -470,6 +470,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const cache = globalThis.caches?.default;
+    const requestedCity = detectCity(url.searchParams.get("city") || "") || "Belo Horizonte";
 
     if (url.pathname === "/health") {
       return json({ ok: true, service: "mecontrata-bh-api", runtime: "cloudflare-workers" });
@@ -530,7 +531,6 @@ export default {
       }, 503);
     }
 
-    const requestedCity = detectCity(url.searchParams.get("city") || "") || "Belo Horizonte";
     const areas = canonicalAreas(url.searchParams.get("areas"));
     const searchAreas = areas.length ? areas : ["Administrativo"];
     const radiusKm = Math.max(1, Math.min(100, Number(url.searchParams.get("radiusKm") || 20)));

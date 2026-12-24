@@ -258,3 +258,17 @@ test("busca direcionada por cidade metropolitana", async () => {
     globalThis.caches = originalCaches;
   }
 });
+
+test("rota de qualidade responde sem consultar a fonte", async () => {
+  const originalCaches = globalThis.caches;
+  globalThis.caches = { default: fakeCache() };
+  try {
+    const response = await worker.fetch(
+      new Request("https://api.example/quality/status"), {}, {});
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.totals.jobs, 0);
+  } finally {
+    globalThis.caches = originalCaches;
+  }
+});
