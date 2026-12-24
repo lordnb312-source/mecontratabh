@@ -448,7 +448,9 @@ async function readSourceState(cache, env = {}) {
 }
 
 async function writeSourceState(cache, ctx, state, env = {}) {
-  await writeCacheJson(cache, ctx, `state/v${CACHE_VERSION}/jooble`, state, 36 * 60 * 60, env);
+  // Estado da fonte precisa persistir antes da resposta: sem waitUntil,
+  // para orçamento/pausa não se perderem entre requisições.
+  await writeCacheJson(cache, null, `state/v${CACHE_VERSION}/jooble`, state, 36 * 60 * 60, env);
 }
 
 function qualityMetrics(jobs) {
@@ -508,7 +510,7 @@ export default {
       return json({
         areas,
         totals: { jobs: total, salaryPct: pct(salary), neighborhoodPct: pct(neighborhood) },
-        note: "Somente cache local; esta rota não consulta a Jooble.",
+        note: "Somente cache; esta rota não consulta a Jooble.",
       });
     }
 
