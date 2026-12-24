@@ -3,6 +3,12 @@
   "main": "src/index.js",
   "compatibility_date": "2026-12-23",
   "workers_dev": true,
+  "kv_namespaces": [
+    {
+      "binding": "JOBS_KV",
+      "id": "d63dce512abb471baf3bfb85029f423a"
+    }
+  ],
   "vars": {
     "CACHE_TTL_SECONDS": "21600",
     "MAX_PAGES_PER_AREA": "1",
